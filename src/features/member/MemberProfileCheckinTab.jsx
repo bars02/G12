@@ -15,16 +15,23 @@ import {
   Bell,
   BellOff,
   BellRing,
+  Download,
+  Smartphone,
+  CheckCircle2,
+  Copy,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { usePwaInstall } from '../../contexts/PwaInstallContext';
 import {
   CHECKIN_PHOTO_SLOTS,
   TRAINING_GOAL_PRESETS,
 } from '../../lib/constants';
 import {
   buildCheckinMessage,
+  copyTextSafely,
+  isValidGymWhatsAppNumber,
   openDirectWhatsAppChat,
   sendHybridWhatsAppCheckin,
 } from '../../lib/whatsapp';
@@ -49,6 +56,8 @@ import {
 export default function MemberProfileCheckinTab() {
   const { profile, updateLocalProfile, signOut } = useAuth();
   const { toast } = useToast();
+  const { isInstalled, isIos, canPromptInstall, promptInstall } =
+    usePwaInstall();
 
   const [form, setForm] = useState({
     full_name: profile?.full_name || '',
@@ -309,10 +318,23 @@ export default function MemberProfileCheckinTab() {
     const payload = validateProfileFields(true);
     if (!payload) return;
 
+    if (!isValidGymWhatsAppNumber(adminWhatsApp)) {
+      toast.error(
+        'رقم واتساب استقبال الجيم غير مضبوط بعد — أبلغ الإدارة بضبطه من إعدادات اللوحة.'
+      );
+      return;
+    }
+
+    const message = buildCheckinMessage({
+      member_code: profile?.member_code,
+      ...payload,
+    });
+
+    // Save profile in background so we do NOT expire the mobile user gesture required by navigator.share!
+    persistProfile(payload).catch(() => {});
+
     setSendingWhatsApp(true);
     try {
-      const saved = await persistProfile(payload);
-      const message = buildCheckinMessage(saved);
       const result = await sendHybridWhatsAppCheckin({
         adminWhatsAppNumber: adminWhatsApp,
         message,
@@ -321,38 +343,47 @@ export default function MemberProfileCheckinTab() {
 
       if (result.method === 'web_share') {
         toast.success(
-          'تم نسخ بياناتك — اختر واتساب ثم محادثة الكابتن وأرسل الصور والرسالة',
-          6500
+          'اختر واتساب ← محادثة الكابتن لإرسال الصور والبيانات',
+          5500
         );
       } else if (result.method === 'wa_me') {
         toast.info(
           selectedFiles.length > 0
-            ? 'تم حفظ ونسخ بياناتك وفتح محادثة واتساب الكابتن — يمكنك إرفاق الصور داخل المحادثة'
-            : 'تم حفظ بياناتك وفتح محادثة واتساب الكابتن مباشرة',
-          6000
+            ? 'تم فتح محادثة واتساب الكابتن مع بياناتك — أرفق الصور داخل المحادثة'
+            : 'تم فتح محادثة واتساب الكابتن مع بياناتك جاهزة للإرسال',
+          5500
         );
       }
     } catch (err) {
-      toast.error(err?.message || 'حدث خطأ أثناء حفظ البيانات أو الإرسال.');
+      toast.error(err?.message || 'حدث خطأ أثناء فتح واتساب.');
     } finally {
       setSendingWhatsApp(false);
     }
   };
 
-  const handleDirectWhatsApp = async () => {
-    // Save quietly if basic required fields are filled
-    const payload = validateProfileFields(false);
-    let message = formattedMessage;
-    if (payload) {
-      try {
-        const saved = await persistProfile(payload);
-        message = buildCheckinMessage(saved);
-      } catch {
-        // Still allow opening WhatsApp with current form text
-      }
+  const handleDirectWhatsApp = () => {
+    if (!isValidGymWhatsAppNumber(adminWhatsApp)) {
+      toast.error(
+        'رقم واتساب استقبال الجيم غير مضبوط بعد — أبلغ الإدارة بضبطه من إعدادات اللوحة.'
+      );
+      return;
     }
-    await openDirectWhatsAppChat(adminWhatsApp, message);
-    toast.info('تم فتح محادثة واتساب الكابتن مباشرة ونسخ بياناتك.');
+
+    const payload = validateProfileFields(false);
+    if (payload) {
+      persistProfile(payload).catch(() => {});
+    }
+
+    openDirectWhatsAppChat(adminWhatsApp, formattedMessage);
+  };
+
+  const handleCopyMessageOnly = async () => {
+    const ok = await copyTextSafely(formattedMessage);
+    if (ok) {
+      toast.success('تم نسخ نص بياناتك بنجاح — يمكنك لصقه داخل واتساب');
+    } else {
+      toast.error('تعذر النسخ التلقائي.');
+    }
   };
 
   const handleTogglePush = async () => {
@@ -753,8 +784,8 @@ export default function MemberProfileCheckinTab() {
           })}
         </div>
 
-        {/* Collapsible Message Preview */}
-        <div className="space-y-2">
+        {/* Collapsible Message Preview + Explicit Copy Button */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => setShowMessagePreview((v) => !v)}
@@ -767,17 +798,26 @@ export default function MemberProfileCheckinTab() {
             )}
             <span>
               {showMessagePreview
-                ? 'إخفاء معاينة رسالة واتساب'
-                : 'معاينة رسالة البيانات الجاهزة'}
+                ? 'إخفاء معاينة الرسالة'
+                : 'معاينة رسالة البيانات'}
             </span>
           </button>
 
-          {showMessagePreview && (
-            <pre className="rounded-2xl bg-black/40 border border-white/[0.08] p-3.5 text-xs text-[#D4D4D8] whitespace-pre-wrap leading-relaxed font-sans">
-              {formattedMessage}
-            </pre>
-          )}
+          <button
+            type="button"
+            onClick={handleCopyMessageOnly}
+            className="inline-flex items-center gap-1.5 text-xs text-[#7CC4E8] hover:text-[#DFF77B] transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>نسخ نص البيانات</span>
+          </button>
         </div>
+
+        {showMessagePreview && (
+          <pre className="rounded-2xl bg-black/40 border border-white/[0.08] p-3.5 text-xs text-[#D4D4D8] whitespace-pre-wrap leading-relaxed font-sans">
+            {formattedMessage}
+          </pre>
+        )}
 
         {/* Hybrid WhatsApp Action Buttons */}
         <div className="space-y-2.5 pt-1">
@@ -789,7 +829,11 @@ export default function MemberProfileCheckinTab() {
             className="w-full"
           >
             <Send className="w-4 h-4" />
-            <span>إرسال البيانات والـ 6 صور إلى واتساب</span>
+            <span>
+              {selectedFiles.length > 0
+                ? `مشاركة البيانات والـ ${selectedFiles.length} صور إلى واتساب`
+                : 'إرسال البيانات إلى واتساب الكابتن'}
+            </span>
           </GlassButton>
 
           <GlassButton
@@ -802,6 +846,50 @@ export default function MemberProfileCheckinTab() {
             <span>فتح محادثة واتساب الكابتن مباشرة</span>
           </GlassButton>
         </div>
+      </GlassCard>
+
+      {/* Permanent PWA Install Card inside Profile (iPhone & Android) */}
+      <GlassCard className="p-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <GlassIconPill
+            className="w-10 h-10"
+            tone={isInstalled ? 'lime' : 'blue'}
+          >
+            {isInstalled ? (
+              <CheckCircle2 className="w-4 h-4" />
+            ) : (
+              <Smartphone className="w-4 h-4" />
+            )}
+          </GlassIconPill>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-[#F4F4F5]">
+              تثبيت تطبيق G12 على هاتفك
+            </h2>
+            <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-snug">
+              {isInstalled
+                ? 'التطبيق مثبّت ويعمل كـ PWA على جهازك ✓'
+                : isIos
+                ? 'ثبّت التطبيق على شاشة الآيفون للعمل بدون إنترنت'
+                : 'ثبّت التطبيق على شاشتك الرئيسية للفتح الفوري بدون إنترنت'}
+            </p>
+          </div>
+        </div>
+
+        {isInstalled ? (
+          <GlassBadge variant="lime" className="shrink-0">
+            مثبّت ✓
+          </GlassBadge>
+        ) : (
+          <GlassButton
+            variant="primary"
+            size="sm"
+            onClick={promptInstall}
+            className="shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{canPromptInstall ? 'تثبيت الآن' : 'طريقة التثبيت'}</span>
+          </GlassButton>
+        )}
       </GlassCard>
 
       {/* Sign Out */}

@@ -13,7 +13,11 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { cleanWhatsAppNumber, openDirectWhatsAppChat } from '../../lib/whatsapp';
+import {
+  cleanWhatsAppNumber,
+  isValidGymWhatsAppNumber,
+  openDirectWhatsAppChat,
+} from '../../lib/whatsapp';
 import { notifyAllMembers } from '../../lib/notify';
 import {
   GlassButton,
@@ -78,9 +82,9 @@ export default function AdminSettings() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!sanitizedNumber || sanitizedNumber.length < 8) {
+    if (!isValidGymWhatsAppNumber(sanitizedNumber)) {
       toast.error(
-        'يرجى إدخال رقم واتساب دولي صحيح بدون علامة + (مثلاً 9647701234567).'
+        'يرجى إدخال رقم واتساب حقيقي صحيح (مثلاً 07701234567 أو 9647701234567 — سيتم تحويل الرقم العراقي تلقائياً إلى الصيغة الدولية).'
       );
       return;
     }
@@ -197,22 +201,29 @@ export default function AdminSettings() {
             <div className="space-y-2">
               <GlassInput
                 id="admin_whatsapp_number"
-                label="رقم واتساب استقبال التحديثات والصور (بصيغة دولية بدون + أو مسافات)"
-                hint="مثال للعراق: 9647701234567 — سيُستخدم تلقائياً في زر إرسال البيانات والـ 6 صور لدى جميع المشتركين"
+                label="رقم واتساب استقبال التحديثات والصور (عراقي أو دولي)"
+                hint="يمكنك كتابته مباشرة مثل 07701234567 أو 9647701234567 وسيحوّله النظام تلقائياً لصيغة واتساب الدولية الصحيحة"
                 required
                 dir="ltr"
                 inputClassName="text-right tabular-nums"
-                placeholder="9647701234567"
+                placeholder="07701234567 أو 9647701234567"
                 value={whatsappNumber}
                 onChange={(e) => setWhatsappNumber(e.target.value)}
               />
 
+              {sanitizedNumber === '9647700000000' && (
+                <p className="text-xs text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded-xl px-3.5 py-2">
+                  تنبيه: الرقم الحالي هو رقم افتراضي تجريبي — استبدله برقم
+                  واتساب الجيم الحقيقي واضغط حفظ الإعدادات.
+                </p>
+              )}
+
               {sanitizedNumber && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5">
                   <span className="text-xs text-[#A1A1AA]">
-                    الرابط المباشر:{' '}
+                    الصيغة الدولية المحفوظة:{' '}
                     <code dir="ltr" className="text-[#DFF77B] tabular-nums">
-                      https://wa.me/{sanitizedNumber}
+                      +{sanitizedNumber}
                     </code>
                   </span>
                   <GlassButton
@@ -222,7 +233,7 @@ export default function AdminSettings() {
                     className="border-[#25D366]/35 text-[#D4F9E2]"
                   >
                     <MessageCircle className="w-3.5 h-3.5 text-[#25D366]" />
-                    <span>تجربة الرابط</span>
+                    <span>تجربة المحادثة</span>
                   </GlassButton>
                 </div>
               )}

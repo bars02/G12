@@ -43,7 +43,7 @@ registerRoute(
   ({ url, request }) =>
     request.method === 'GET' &&
     url.hostname.endsWith('.supabase.co') &&
-    /^\/rest\/v1\/(member_courses|course_days|course_day_exercises|member_diets|member_custom_schedules)/.test(
+    /^\/rest\/v1\/(profiles|member_courses|course_days|course_day_exercises|member_diets|member_custom_schedules)/.test(
       url.pathname
     ),
   new NetworkFirst({

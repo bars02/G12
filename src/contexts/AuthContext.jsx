@@ -8,7 +8,11 @@ import React, {
 } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { ADMIN_RESET_PATH, isAuthorizedAdmin } from '../lib/constants';
-import { clearAllMemberCaches } from '../lib/memberCache';
+import {
+  clearAllMemberCaches,
+  readMemberCache,
+  writeMemberCache,
+} from '../lib/memberCache';
 
 const AuthContext = createContext(null);
 
@@ -30,7 +34,29 @@ export function AuthProvider({ children }) {
       return null;
     }
 
-    setProfileLoading(true);
+    // 1. Offline-first instant hydration from local device cache
+    const cachedProfile = readMemberCache(userId)?.profile || null;
+    if (cachedProfile) {
+      setProfile(cachedProfile);
+      setProfileError(null);
+    }
+
+    // 2. If completely offline and we have a cached profile, keep user inside their PWA seamlessly
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (cachedProfile) {
+        setProfileLoading(false);
+        return cachedProfile;
+      }
+      setProfileLoading(false);
+      setProfileError(
+        'أنت غير متصل بالإنترنت حالياً. اتصل بالإنترنت أول مرة لتحميل بيانات حسابك وحفظها محلياً.'
+      );
+      return null;
+    }
+
+    if (!cachedProfile) {
+      setProfileLoading(true);
+    }
     setProfileError(null);
 
     const maxAttempts = withRetry ? 3 : 1;
@@ -53,11 +79,20 @@ export function AuthProvider({ children }) {
         setProfile(data);
         setProfileError(null);
         setProfileLoading(false);
+        writeMemberCache(userId, { profile: data });
         return data;
       } else if (attempt < maxAttempts) {
         // Allow handle_new_user() trigger a moment on first signup
         await sleep(500 * attempt);
       }
+    }
+
+    // If network hiccuped but we already have a cached profile, keep it instead of kicking user out!
+    if (cachedProfile) {
+      setProfile(cachedProfile);
+      setProfileError(null);
+      setProfileLoading(false);
+      return cachedProfile;
     }
 
     setProfile(null);
@@ -80,7 +115,14 @@ export function AuthProvider({ children }) {
       .getSession()
       .then(({ data }) => {
         if (!mounted) return;
-        setSession(data?.session ?? null);
+        const activeSession = data?.session ?? null;
+        setSession(activeSession);
+        if (activeSession?.user?.id) {
+          const cachedProf = readMemberCache(activeSession.user.id)?.profile;
+          if (cachedProf) {
+            setProfile(cachedProf);
+          }
+        }
         setAuthReady(true);
       })
       .catch(() => {
@@ -132,7 +174,12 @@ export function AuthProvider({ children }) {
   }, [session?.user?.id, fetchProfileById]);
 
   const updateLocalProfile = useCallback((patch) => {
-    setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      writeMemberCache(prev.id, { profile: next });
+      return next;
+    });
   }, []);
 
   const signInWithGoogle = useCallback(async () => {

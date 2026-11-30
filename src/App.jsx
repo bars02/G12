@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
+import { PwaInstallProvider } from './contexts/PwaInstallContext';
 import {
   ADMIN_BASE_PATH,
   ADMIN_LOGIN_PATH,
@@ -39,9 +40,10 @@ export default function App() {
       }}
     >
       <ToastProvider>
-        <AuthProvider>
-          <PwaStatusBar />
-          <Routes>
+        <PwaInstallProvider>
+          <AuthProvider>
+            <PwaStatusBar />
+            <Routes>
             <Route path="/" element={<HomeRedirect />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
@@ -89,7 +91,8 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </AuthProvider>
+          </AuthProvider>
+        </PwaInstallProvider>
       </ToastProvider>
     </BrowserRouter>
   );

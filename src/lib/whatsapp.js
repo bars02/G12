@@ -1,22 +1,84 @@
 /**
  * Hybrid WhatsApp Check-In Utility (Zero Supabase Storage Usage)
- * - Uses Web Share API with files on supported mobile browsers / PWAs
- * - Automatically copies formatted message to clipboard as a safety net
- * - Provides direct wa.me deep-link fallback for desktop & direct chat access
+ * - Normalizes Arabic-Indic digits (٠-٩) and Iraqi mobile numbers (07X / 96407X -> 9647X)
+ * - Uses Web Share API immediately on user gesture (never pre-triggers Android's "Copied to clipboard" toast)
+ * - Uses api.whatsapp.com/send for maximum compatibility across Android, iOS, and WhatsApp Business
  */
 
+const ARABIC_DIGIT_MAP = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+};
+
+export function normalizeDigits(raw = '') {
+  return String(raw).replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_DIGIT_MAP[ch] ?? ch);
+}
+
+/**
+ * Clean and normalize international WhatsApp phone numbers (with Iraqi auto-normalization):
+ * - "+964 0770 123 4567" -> "9647701234567"
+ * - "009647701234567"    -> "9647701234567"
+ * - "07701234567"        -> "9647701234567"
+ * - "7701234567"         -> "9647701234567"
+ * - "٠٧٧٠١٢٣٤٥٦٧"        -> "9647701234567"
+ */
 export function cleanWhatsAppNumber(raw = '') {
-  const digits = String(raw).replace(/\D/g, '');
+  let digits = normalizeDigits(raw).replace(/\D/g, '');
+  if (!digits) return '';
+
+  // Strip international 00 prefix
   if (digits.startsWith('00')) {
-    return digits.slice(2);
+    digits = digits.slice(2);
   }
+
+  // Fix accidental leading zero after Iraq country code: 96407XXXXXXXXX -> 9647XXXXXXXXX
+  if (digits.startsWith('9640') && digits.length >= 13) {
+    digits = `964${digits.slice(4)}`;
+  }
+
+  // Convert local Iraqi mobile format: 07XXXXXXXXX (11 digits) -> 9647XXXXXXXXX
+  if (digits.startsWith('07') && digits.length === 11) {
+    digits = `964${digits.slice(1)}`;
+  }
+
+  // Convert local Iraqi mobile without leading zero: 7XXXXXXXXX (10 digits) -> 9647XXXXXXXXX
+  if (digits.startsWith('7') && digits.length === 10) {
+    digits = `964${digits}`;
+  }
+
   return digits;
+}
+
+export function isValidGymWhatsAppNumber(raw = '') {
+  const clean = cleanWhatsAppNumber(raw);
+  if (!clean || clean.length < 10) return false;
+  // Detect unmodified schema placeholder number
+  if (clean === '9647700000000') return false;
+  return true;
 }
 
 export function buildCheckinMessage(profile) {
   const memberCode = profile.member_code || '—';
   const fullName = (profile.full_name || '').trim() || '—';
-  const phone = (profile.phone || '').trim() || '—';
+  const phone = normalizeDigits((profile.phone || '').trim()) || '—';
   const height =
     profile.height_cm !== null &&
     profile.height_cm !== undefined &&
@@ -46,14 +108,17 @@ export function buildCheckinMessage(profile) {
 
 export function buildWhatsAppUrl(phoneNumber, message = '') {
   const cleanPhone = cleanWhatsAppNumber(phoneNumber);
-  if (!cleanPhone) {
-    return message
-      ? `https://wa.me/?text=${encodeURIComponent(message)}`
-      : 'https://wa.me/';
+  const params = new URLSearchParams();
+  if (cleanPhone) {
+    params.set('phone', cleanPhone);
   }
-  return message
-    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`
-    : `https://wa.me/${cleanPhone}`;
+  if (message) {
+    params.set('text', message);
+  }
+  const qs = params.toString();
+  return qs
+    ? `https://api.whatsapp.com/send?${qs}`
+    : 'https://api.whatsapp.com/send';
 }
 
 export async function copyTextSafely(text) {
@@ -85,7 +150,10 @@ export async function copyTextSafely(text) {
 export function canUseNativeFileShare(files = []) {
   if (!files.length) return false;
   if (typeof navigator === 'undefined') return false;
-  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+  if (
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
     return false;
   }
   try {
@@ -95,13 +163,15 @@ export function canUseNativeFileShare(files = []) {
   }
 }
 
+/**
+ * Triggered directly inside a click handler (BEFORE any slow network awaits)
+ * so iOS Safari / Android Chrome keep the user-gesture active for navigator.share!
+ */
 export async function sendHybridWhatsAppCheckin({
   adminWhatsAppNumber,
   message,
   files = [],
 }) {
-  // Always copy formatted text first as a safety net for WhatsApp versions that drop text when sharing multiple files
-  const copied = await copyTextSafely(message);
   const directUrl = buildWhatsAppUrl(adminWhatsAppNumber, message);
 
   if (canUseNativeFileShare(files)) {
@@ -113,33 +183,27 @@ export async function sendHybridWhatsAppCheckin({
       });
       return {
         method: 'web_share',
-        copied,
         directUrl,
       };
     } catch (err) {
       if (err?.name === 'AbortError') {
         return {
           method: 'cancelled',
-          copied,
           directUrl,
         };
       }
-      // Fall back to direct wa.me link on share errors
+      // Fall back to direct WhatsApp link on share failure
     }
   }
 
   window.open(directUrl, '_blank', 'noopener,noreferrer');
   return {
     method: 'wa_me',
-    copied,
     directUrl,
   };
 }
 
-export async function openDirectWhatsAppChat(phoneNumber, message = '') {
-  if (message) {
-    await copyTextSafely(message);
-  }
+export function openDirectWhatsAppChat(phoneNumber, message = '') {
   const url = buildWhatsAppUrl(phoneNumber, message);
   window.open(url, '_blank', 'noopener,noreferrer');
   return url;
