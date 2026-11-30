@@ -34,7 +34,7 @@ export function GlassIconPill({
 
   return (
     <span
-      className={`glass-icon-pill inline-flex items-center justify-center rounded-2xl shrink-0 transition-all duration-200 ${toneClasses} ${className}`}
+      className={`glass-icon-pill inline-flex items-center justify-center rounded-2xl shrink-0 transition-[transform,background-color,border-color,color] duration-150 ${toneClasses} ${className}`}
     >
       {children}
     </span>
@@ -74,7 +74,7 @@ export function GlassButton({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center transition-all duration-200 select-none disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant] || variants.glass} ${sizes[size] || sizes.md} ${className}`}
+      className={`inline-flex items-center justify-center transition-[transform,opacity,background-color,border-color] duration-150 select-none disabled:opacity-50 disabled:cursor-not-allowed ${variants[variant] || variants.glass} ${sizes[size] || sizes.md} ${className}`}
       {...props}
     >
       {loading && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
@@ -94,7 +94,7 @@ export function GlassBadge({ children, variant = 'neutral', className = '' }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border backdrop-blur-md ${styles[variant] || styles.neutral} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${styles[variant] || styles.neutral} ${className}`}
     >
       {children}
     </span>
