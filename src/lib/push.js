@@ -142,13 +142,13 @@ export async function showLocalTestNotification() {
     throw new Error('فعّل الإشعارات أولاً لتجربتها.');
   }
   const registration = await navigator.serviceWorker.ready;
-  await registration.showNotification('إشعارات G12 مفعّلة بنجاح', {
-    body: 'ستصلك تنبيهات فورية عند تحديث كورسك التدريبي أو نظامك الغذائي.',
+  await registration.showNotification('G12', {
+    body: 'تم تفعيل تنبيهات الكورس التدريبي لحسابك.',
     icon: '/pwa-192x192.png',
     badge: '/favicon.png',
     dir: 'rtl',
     lang: 'ar',
-    vibrate: [160, 70, 160],
+    tag: 'g12-test',
     data: { url: '/app/workout' },
   });
 }

@@ -107,9 +107,7 @@ self.addEventListener('push', (event) => {
       badge: payload.badge || '/favicon.png',
       dir: 'rtl',
       lang: 'ar',
-      vibrate: [180, 80, 180],
       tag: 'g12-notification',
-      renotify: true,
       data: { url: payload.url || '/app/workout' },
     })
   );
