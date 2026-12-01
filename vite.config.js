@@ -1,10 +1,32 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+/**
+ * Omit dist/_redirects from build output so Cloudflare Workers Static Assets
+ * never triggers error 100324 (infinite loop on `/* /index.html 200`).
+ * - Cloudflare Workers handles SPA routing via wrangler.jsonc (`not_found_handling`).
+ * - Netlify handles SPA routing via netlify.toml (`[[redirects]]`).
+ * - public/_redirects stays untouched in source.
+ */
+function omitDistRedirects() {
+  return {
+    name: 'omit-dist-redirects',
+    closeBundle() {
+      const target = path.resolve(process.cwd(), 'dist', '_redirects');
+      if (fs.existsSync(target)) {
+        fs.unlinkSync(target);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    omitDistRedirects(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
