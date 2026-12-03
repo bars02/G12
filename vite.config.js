@@ -77,6 +77,25 @@ export default defineConfig({
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2}'],
         globIgnores: ['**/AdminDashboard-*.js'],
+        manifestTransforms: [
+          async (manifestEntries) => {
+            const seen = new Set();
+            const manifest = [];
+            for (const entry of manifestEntries) {
+              // Rewrite `index.html` -> `/` so Cloudflare Workers serves 200 OK
+              // directly instead of a 307 redirect (/index.html -> /), which
+              // triggers "Response served by service worker has redirections" in iOS Safari.
+              const url =
+                entry.url === 'index.html' || entry.url === '/index.html'
+                  ? '/'
+                  : entry.url;
+              if (seen.has(url)) continue;
+              seen.add(url);
+              manifest.push({ ...entry, url });
+            }
+            return { manifest, warnings: [] };
+          },
+        ],
       },
       devOptions: {
         enabled: false,
