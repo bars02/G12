@@ -12,6 +12,7 @@ import {
   Award,
   FileText,
   Flame,
+  Calendar,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -20,6 +21,7 @@ import {
   formatArabicDate,
   groupExercisesBySection,
 } from '../../lib/constants';
+import { getCourseDurationStatus } from '../../lib/courseDates';
 import {
   ConfirmDialog,
   EmptyState,
@@ -86,6 +88,11 @@ export default function MemberWorkoutTab() {
   const nextUpDayId = useMemo(
     () => days.find((d) => !d.is_completed)?.id || null,
     [days]
+  );
+
+  const durationStatus = useMemo(
+    () => getCourseDurationStatus(course),
+    [course]
   );
 
   const selectedDay = useMemo(
@@ -439,6 +446,24 @@ export default function MemberWorkoutTab() {
             <span>الجولات المكتملة: {profile?.completed_cycles || 0}</span>
           </GlassBadge>
         </div>
+
+        {/* Course Duration / Remaining Days Strip */}
+        {(durationStatus.durationDays || durationStatus.startDate) && (
+          <div className="rounded-2xl bg-white/[0.035] border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs text-[#D4D4D8] min-w-0">
+              <Calendar className="w-3.5 h-3.5 text-[#7CC4E8] shrink-0" />
+              <span className="tabular-nums truncate">
+                {durationStatus.rangeLabel}
+              </span>
+            </div>
+            <GlassBadge
+              variant={durationStatus.badgeVariant}
+              className="tabular-nums text-[11px] shrink-0"
+            >
+              {durationStatus.label}
+            </GlassBadge>
+          </div>
+        )}
 
         {/* Progress Bar */}
         <div className="space-y-1.5">

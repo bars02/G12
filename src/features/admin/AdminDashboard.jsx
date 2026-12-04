@@ -16,13 +16,27 @@ export default function AdminDashboard() {
   const [pendingCount, setPendingCount] = useState(0);
 
   const fetchPendingCount = useCallback(async () => {
-    const { count, error } = await supabase
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, email_confirmed')
+      .eq('role', 'member')
+      .eq('status', 'pending');
+
+    if (!error && Array.isArray(data)) {
+      setPendingCount(
+        data.filter((row) => row.email_confirmed !== false).length
+      );
+      return;
+    }
+
+    // Backwards fallback if V3 SQL hasn't added email_confirmed yet
+    const { count, error: fallbackErr } = await supabase
       .from('profiles')
       .select('id', { count: 'exact', head: true })
       .eq('role', 'member')
       .eq('status', 'pending');
 
-    if (!error && typeof count === 'number') {
+    if (!fallbackErr && typeof count === 'number') {
       setPendingCount(count);
     }
   }, []);

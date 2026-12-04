@@ -122,7 +122,7 @@ export default function MemberShell() {
             .from('member_courses')
             .select(
               `
-              id, title, notes, updated_at,
+              *,
               course_days (
                 id, day_number, title, is_completed, completed_at,
                 course_day_exercises (

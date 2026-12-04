@@ -11,11 +11,14 @@ import {
   Trophy,
   RefreshCw,
   RotateCcw,
+  Calendar,
+  Mail,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { formatFullArabicDate } from '../../lib/constants';
+import { getCourseDurationStatus } from '../../lib/courseDates';
 import { notifyMember } from '../../lib/notify';
 import {
   EmptyState,
@@ -34,8 +37,10 @@ export default function MembersManager({
   const { toast } = useToast();
 
   const [members, setMembers] = useState([]);
+  const [courseByMemberId, setCourseByMemberId] = useState({});
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('pending');
+  const [showUnconfirmed, setShowUnconfirmed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(24);
   const [mutatingId, setMutatingId] = useState(null);
@@ -72,13 +77,27 @@ export default function MembersManager({
     } else {
       const list = allRows.filter((m) => m.role !== 'admin');
       setMembers(list);
-      const pending = list.filter((m) => m.status === 'pending').length;
-      onPendingCountChange?.(pending);
+
+      const { data: coursesData } = await supabase
+        .from('member_courses')
+        .select('*');
+      if (Array.isArray(coursesData)) {
+        const courseMap = {};
+        coursesData.forEach((c) => {
+          courseMap[c.member_id] = c;
+        });
+        setCourseByMemberId(courseMap);
+      }
+
+      const confirmedPending = list.filter(
+        (m) => m.status === 'pending' && m.email_confirmed !== false
+      ).length;
+      onPendingCountChange?.(confirmedPending);
 
       setStatusFilter((prev) => {
         if (
           prev === 'pending' &&
-          pending === 0 &&
+          confirmedPending === 0 &&
           list.some((m) => m.status === 'approved')
         ) {
           return 'approved';
@@ -95,10 +114,15 @@ export default function MembersManager({
   }, [fetchMembers]);
 
   const counts = useMemo(() => {
-    const pending = members.filter((m) => m.status === 'pending').length;
+    const pending = members.filter(
+      (m) => m.status === 'pending' && m.email_confirmed !== false
+    ).length;
+    const unconfirmed = members.filter(
+      (m) => m.status === 'pending' && m.email_confirmed === false
+    ).length;
     const approved = members.filter((m) => m.status === 'approved').length;
     const suspended = members.filter((m) => m.status === 'suspended').length;
-    return { pending, approved, suspended };
+    return { pending, unconfirmed, approved, suspended };
   }, [members]);
 
   useEffect(() => {
@@ -109,6 +133,10 @@ export default function MembersManager({
     const q = searchQuery.trim().toLowerCase();
     return members.filter((m) => {
       if (m.status !== statusFilter) return false;
+      if (statusFilter === 'pending') {
+        const isUnconfirmed = m.email_confirmed === false;
+        if (!showUnconfirmed && isUnconfirmed) return false;
+      }
       if (!q) return true;
       return (
         (m.full_name || '').toLowerCase().includes(q) ||
@@ -116,7 +144,7 @@ export default function MembersManager({
         (m.phone || '').toLowerCase().includes(q)
       );
     });
-  }, [members, statusFilter, searchQuery]);
+  }, [members, statusFilter, showUnconfirmed, searchQuery]);
 
   const visibleMembers = useMemo(
     () => filteredMembers.slice(0, visibleLimit),
@@ -245,6 +273,25 @@ export default function MembersManager({
               </button>
             );
           })}
+
+          {statusFilter === 'pending' && counts.unconfirmed > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowUnconfirmed((v) => !v)}
+              className={`min-h-[44px] px-3.5 py-2 rounded-2xl text-xs font-semibold border transition-all flex items-center gap-2 ${
+                showUnconfirmed
+                  ? 'bg-[#3981A8]/20 border-[#3981A8]/50 text-[#9CD4F0]'
+                  : 'bg-white/[0.03] border-white/10 text-[#A1A1AA] hover:text-white'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>
+                {showUnconfirmed
+                  ? `إخفاء غير المؤكدة (${counts.unconfirmed})`
+                  : `بانتظار تأكيد الإيميل (${counts.unconfirmed})`}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="relative">
@@ -336,6 +383,15 @@ export default function MembersManager({
                       <p className="text-[11px] text-[#A1A1AA]/80 mt-1">
                         تاريخ التسجيل: {formatFullArabicDate(member.created_at)}
                       </p>
+                      {member.email_confirmed === false && (
+                        <GlassBadge
+                          variant="amber"
+                          className="mt-1.5 text-[10px]"
+                        >
+                          <Mail className="w-3 h-3" />
+                          <span>لم يؤكد بريده الإلكتروني بعد</span>
+                        </GlassBadge>
+                      )}
                     </div>
                   </div>
 
@@ -406,6 +462,21 @@ export default function MembersManager({
                           <Trophy className="w-3 h-3 text-[#DFF77B]" />
                           <span>{member.completed_cycles || 0} جولات</span>
                         </GlassBadge>
+                        {courseByMemberId[member.id] && (() => {
+                          const dur = getCourseDurationStatus(
+                            courseByMemberId[member.id]
+                          );
+                          if (!dur.durationDays && !dur.startDate) return null;
+                          return (
+                            <GlassBadge
+                              variant={dur.badgeVariant}
+                              className="tabular-nums text-[10px]"
+                            >
+                              <Calendar className="w-3 h-3" />
+                              <span>{dur.label}</span>
+                            </GlassBadge>
+                          );
+                        })()}
                       </div>
                     </div>
 

@@ -16,6 +16,7 @@ import {
 import MemberShell from './components/layout/MemberShell';
 import PwaStatusBar from './components/ui/PwaStatusBar';
 import LoginPage from './features/auth/LoginPage';
+import MemberResetPasswordPage from './features/auth/MemberResetPasswordPage';
 import AdminLoginPage from './features/auth/AdminLoginPage';
 import AdminResetPasswordPage from './features/auth/AdminResetPasswordPage';
 import PendingApprovalPage from './features/auth/PendingApprovalPage';
@@ -46,6 +47,7 @@ export default function App() {
             <Routes>
             <Route path="/" element={<HomeRedirect />} />
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/reset-password" element={<MemberResetPasswordPage />} />
             <Route path="/privacy" element={<PrivacyPolicyPage />} />
             <Route path="/pending" element={<PendingApprovalPage />} />
             <Route path="/suspended" element={<SuspendedPage />} />

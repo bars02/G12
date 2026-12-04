@@ -9,10 +9,13 @@ import {
   EyeOff,
   Bell,
   Send,
+  Tablet,
+  CheckCircle2,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { isAdminDeviceMode, setAdminDeviceMode } from '../../lib/onboarding';
 import {
   cleanWhatsAppNumber,
   isValidGymWhatsAppNumber,
@@ -47,6 +50,9 @@ export default function AdminSettings() {
   const [pushTitle, setPushTitle] = useState('');
   const [pushBody, setPushBody] = useState('');
   const [sendingPush, setSendingPush] = useState(false);
+
+  // Admin iPad / Dedicated Device Mode
+  const [adminDevice, setAdminDevice] = useState(() => isAdminDeviceMode());
 
   useEffect(() => {
     let active = true;
@@ -201,8 +207,8 @@ export default function AdminSettings() {
             <div className="space-y-2">
               <GlassInput
                 id="admin_whatsapp_number"
-                label="رقم واتساب استقبال التحديثات والصور (عراقي أو دولي)"
-                hint="يمكنك كتابته مباشرة مثل 07701234567 أو 9647701234567 وسيحوّله النظام تلقائياً لصيغة واتساب الدولية الصحيحة"
+                label="رقم واتساب الكابتن للتواصل المباشر (عراقي أو دولي)"
+                hint="يظهر للمشترك كزر محادثة واتساب مباشرة — يمكنك كتابته مثل 07701234567 أو 9647701234567 وسيحوّله النظام تلقائياً للصيغة الدولية"
                 required
                 dir="ltr"
                 inputClassName="text-right tabular-nums"
@@ -304,6 +310,60 @@ export default function AdminSettings() {
             </GlassButton>
           </div>
         </form>
+      </GlassCard>
+
+      {/* iPad & Fullscreen Dedicated Admin Device Mode */}
+      <GlassCard className="p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <GlassIconPill
+              className="w-10 h-10"
+              tone={adminDevice ? 'lime' : 'blue'}
+            >
+              <Tablet className="w-4 h-4" />
+            </GlassIconPill>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-[#F4F4F5]">
+                وضع جهاز الإدارة والآيباد (ملء الشاشة)
+              </h2>
+              <p className="text-xs text-[#A1A1AA] mt-0.5 leading-snug">
+                لتشغيل اللوحة على الآيباد بدون شريط متصفح: افتحها من Safari ثم
+                «المشاركة ← إضافة إلى الشاشة الرئيسية»
+              </p>
+            </div>
+          </div>
+
+          <GlassButton
+            variant={adminDevice ? 'primary' : 'glass'}
+            size="sm"
+            onClick={() => {
+              const next = !adminDevice;
+              setAdminDevice(next);
+              setAdminDeviceMode(next);
+              toast.success(
+                next
+                  ? 'تم تفعيل وضع جهاز الإدارة على هذا الجهاز'
+                  : 'تم إيقاف وضع جهاز الإدارة على هذا الجهاز'
+              );
+            }}
+            className="shrink-0"
+          >
+            {adminDevice ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>وضع الإدارة مفعّل</span>
+              </>
+            ) : (
+              <span>تفعيل وضع جهاز الإدارة</span>
+            )}
+          </GlassButton>
+        </div>
+
+        <p className="text-[11px] text-[#A1A1AA] bg-white/[0.03] border border-white/[0.07] rounded-2xl px-3.5 py-2.5 leading-relaxed">
+          عند تفعيل هذا الخيار على آيباد القاعة المثبّت كـ PWA، حتى لو سجل
+          الكابتن خروجاً سيعود التطبيق مباشرةً لشاشة دخول الإدارة بدلاً من واجهة
+          المشتركين.
+        </p>
       </GlassCard>
 
       {/* Admin Security & Password Change (No admin email exposed) */}

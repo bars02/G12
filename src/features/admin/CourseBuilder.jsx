@@ -11,6 +11,9 @@ import {
   Check,
   Copy,
   Pencil,
+  Calendar,
+  Archive,
+  RefreshCw,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../contexts/ToastContext';
@@ -21,11 +24,21 @@ import {
   groupExercisesBySection,
 } from '../../lib/constants';
 import {
+  COURSE_DURATION_PRESETS,
+  addDaysToIsoDate,
+  formatDaysArabic,
+  formatIsoDateShort,
+  getCourseDurationStatus,
+  getTodayIsoDate,
+} from '../../lib/courseDates';
+import {
   ConfirmDialog,
   GlassBadge,
   GlassButton,
   GlassCard,
+  GlassIconPill,
   GlassInput,
+  GlassModal,
   GlassTextarea,
   Skeleton,
 } from '../../components/ui/GlassPrimitives';
@@ -33,11 +46,18 @@ import {
 let tempIdCounter = 0;
 const makeTempId = (prefix) => `${prefix}_${Date.now()}_${++tempIdCounter}`;
 
-export default function CourseBuilder({ member }) {
+export default function CourseBuilder({
+  member,
+  pendingCloneArchive = null,
+  onCloneConsumed,
+  onArchiveChanged,
+}) {
   const { toast } = useToast();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [deletingCourse, setDeletingCourse] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState(null);
 
@@ -45,10 +65,14 @@ export default function CourseBuilder({ member }) {
   const [courseId, setCourseId] = useState(null);
   const [courseTitle, setCourseTitle] = useState('الكورس التدريبي');
   const [courseNotes, setCourseNotes] = useState('');
+  const [startDate, setStartDate] = useState(() => getTodayIsoDate());
+  const [durationDays, setDurationDays] = useState(''); // '' = open-ended, or numeric string e.g. '45'
   const [days, setDays] = useState([]);
   const [removedDayIds, setRemovedDayIds] = useState([]);
   const [selectedDayId, setSelectedDayId] = useState(null);
   const [dayToDelete, setDayToDelete] = useState(null);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [deleteCourseDialogOpen, setDeleteCourseDialogOpen] = useState(false);
 
   // Inline custom exercise quick-add inside active day
   const [customSecName, setCustomSecName] = useState('');
@@ -68,7 +92,7 @@ export default function CourseBuilder({ member }) {
         .from('member_courses')
         .select(
           `
-          id, title, notes, updated_at,
+          *,
           course_days (
             id, day_number, title, is_completed, completed_at,
             course_day_exercises (
@@ -129,6 +153,17 @@ export default function CourseBuilder({ member }) {
       setCourseId(courseRes.data.id);
       setCourseTitle(courseRes.data.title || 'الكورس التدريبي');
       setCourseNotes(courseRes.data.notes || '');
+      setStartDate(
+        courseRes.data.start_date
+          ? String(courseRes.data.start_date).slice(0, 10)
+          : getTodayIsoDate()
+      );
+      setDurationDays(
+        courseRes.data.duration_days !== null &&
+          courseRes.data.duration_days !== undefined
+          ? String(courseRes.data.duration_days)
+          : ''
+      );
       setDays(sortedDays);
       setSelectedDayId((prev) =>
         prev && sortedDays.some((d) => d.id === prev)
@@ -140,6 +175,8 @@ export default function CourseBuilder({ member }) {
       setCourseId(null);
       setCourseTitle('الكورس التدريبي');
       setCourseNotes('');
+      setStartDate(getTodayIsoDate());
+      setDurationDays('');
       setDays([
         {
           id: initialDayId,
@@ -163,6 +200,85 @@ export default function CourseBuilder({ member }) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Apply cloned archived course into editor draft when coach clicks "نسخ ككورس جديد"
+  useEffect(() => {
+    if (!pendingCloneArchive || loading) return;
+    const rawDays = Array.isArray(pendingCloneArchive.days_snapshot)
+      ? pendingCloneArchive.days_snapshot
+      : [];
+    const clonedDays =
+      rawDays.length > 0
+        ? rawDays.map((d, idx) => ({
+            id: makeTempId('day'),
+            isNew: true,
+            day_number: idx + 1,
+            title: d.title || getDefaultDayTitle(idx + 1),
+            is_completed: false,
+            completed_at: null,
+            exercises: (d.exercises || []).map((ex) => ({
+              localId: makeTempId('ex'),
+              section_id: ex.section_id || null,
+              section_name_snapshot: ex.section_name_snapshot || 'عام',
+              exercise_id: ex.exercise_id || null,
+              exercise_name_snapshot: ex.exercise_name_snapshot || '',
+              sets_reps: ex.sets_reps || '4 × 12',
+              notes: ex.notes || '',
+            })),
+          }))
+        : [
+            {
+              id: makeTempId('day'),
+              isNew: true,
+              day_number: 1,
+              title: getDefaultDayTitle(1),
+              is_completed: false,
+              completed_at: null,
+              exercises: [],
+            },
+          ];
+
+    setCourseTitle(pendingCloneArchive.title || 'الكورس التدريبي');
+    setCourseNotes(pendingCloneArchive.notes || '');
+    setStartDate(getTodayIsoDate());
+    setDurationDays(
+      pendingCloneArchive.duration_days
+        ? String(pendingCloneArchive.duration_days)
+        : ''
+    );
+    setDays(clonedDays);
+    setSelectedDayId(clonedDays[0]?.id || null);
+    setDirty(true);
+    toast.info('تم نسخ الكورس المؤرشف كمسودة — راجعه ثم اضغط «حفظ التعديلات»');
+    onCloneConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCloneArchive, loading]);
+
+  const parsedDurationDays = useMemo(() => {
+    const trimmed = String(durationDays).trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    if (!Number.isInteger(n) || n < 1 || n > 365) return NaN;
+    return n;
+  }, [durationDays]);
+
+  const computedEndDate = useMemo(() => {
+    if (!parsedDurationDays || Number.isNaN(parsedDurationDays)) return null;
+    return addDaysToIsoDate(startDate || getTodayIsoDate(), parsedDurationDays);
+  }, [startDate, parsedDurationDays]);
+
+  const liveDurationStatus = useMemo(
+    () =>
+      getCourseDurationStatus({
+        start_date: startDate || null,
+        duration_days:
+          parsedDurationDays && !Number.isNaN(parsedDurationDays)
+            ? parsedDurationDays
+            : null,
+        end_date: computedEndDate,
+      }),
+    [startDate, parsedDurationDays, computedEndDate]
+  );
 
   const sectionNameById = useMemo(() => {
     const map = {};
@@ -364,10 +480,21 @@ export default function CourseBuilder({ member }) {
   };
 
   const handleSaveCourse = async () => {
+    if (Number.isNaN(parsedDurationDays)) {
+      toast.error('يرجى إدخال مدة كورس صحيحة بين 1 و 365 يوماً أو تركها مفتوحة.');
+      return;
+    }
+
     setSaving(true);
     try {
       const cleanCourseTitle = courseTitle.trim() || 'الكورس التدريبي';
       const cleanCourseNotes = courseNotes.trim();
+      const effectiveStartDate = parsedDurationDays
+        ? startDate || getTodayIsoDate()
+        : startDate || null;
+      const effectiveEndDate = parsedDurationDays
+        ? addDaysToIsoDate(effectiveStartDate, parsedDurationDays)
+        : null;
 
       // Prepare atomic JSONB payload for save_member_course RPC
       const daysPayload = days.map((day, idx) => ({
@@ -386,16 +513,39 @@ export default function CourseBuilder({ member }) {
           })),
       }));
 
-      // Try atomic PostgreSQL RPC first (single transaction, zero partial saves)
-      const { data: rpcResult, error: rpcErr } = await supabase.rpc(
+      // Try atomic PostgreSQL RPC v3 (with duration fields) first
+      let { data: rpcResult, error: rpcErr } = await supabase.rpc(
         'save_member_course',
         {
           p_member_id: member.id,
           p_title: cleanCourseTitle,
           p_notes: cleanCourseNotes,
           p_days: daysPayload,
+          p_start_date: effectiveStartDate,
+          p_duration_days: parsedDurationDays,
         }
       );
+
+      // Graceful backwards fallback if v3 SQL hasn't been executed yet (tries v2 4-arg RPC)
+      if (
+        rpcErr &&
+        (rpcErr.code === 'PGRST202' ||
+          (rpcErr.message || '').toLowerCase().includes('save_member_course'))
+      ) {
+        const legacyRpc = await supabase.rpc('save_member_course', {
+          p_member_id: member.id,
+          p_title: cleanCourseTitle,
+          p_notes: cleanCourseNotes,
+          p_days: daysPayload,
+        });
+        rpcResult = legacyRpc.data;
+        rpcErr = legacyRpc.error;
+        if (!rpcErr && parsedDurationDays) {
+          toast.info(
+            'تم حفظ التمارين — شغّل upgrade_v3_auth_duration_archive.sql لحفظ مدة الكورس في قاعدة البيانات.'
+          );
+        }
+      }
 
       let activeCourseId = rpcResult?.course_id || courseId;
 
@@ -408,7 +558,7 @@ export default function CourseBuilder({ member }) {
           throw rpcErr;
         }
 
-        // Graceful fallback if SQL v2 upgrade hasn't been executed yet
+        // Direct fallback if neither v2 nor v3 RPC exists
         const { data: courseRow, error: courseErr } = await supabase
           .from('member_courses')
           .upsert(
@@ -485,14 +635,91 @@ export default function CourseBuilder({ member }) {
       toast.success('تم حفظ الكورس التدريبي وتحديثه مباشرة للمشترك');
       notifyMember(member.id, {
         title: 'تم تحديث كورسك التدريبي في G12',
-        body: `${cleanCourseTitle} (${days.length} أيام)`,
+        body: parsedDurationDays
+          ? `${cleanCourseTitle} (${days.length} أيام • ${formatDaysArabic(parsedDurationDays)})`
+          : `${cleanCourseTitle} (${days.length} أيام)`,
         url: '/app/workout',
       });
       await loadData();
+      onArchiveChanged?.();
     } catch (err) {
       toast.error(err?.message || 'تعذر حفظ الكورس التدريبي.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleArchiveCourse = async (clearActive) => {
+    if (!courseId) return;
+    setArchiving(true);
+    try {
+      const { error } = await supabase.rpc('archive_member_course', {
+        p_member_id: member.id,
+        p_clear_active: clearActive,
+      });
+
+      if (error) {
+        if (
+          error.code === 'PGRST202' ||
+          (error.message || '').toLowerCase().includes('archive_member_course')
+        ) {
+          throw new Error(
+            'شغّل ملف supabase/upgrade_v3_auth_duration_archive.sql في Supabase أولاً لتفعيل الأرشفة.'
+          );
+        }
+        throw error;
+      }
+
+      setArchiveModalOpen(false);
+      onArchiveChanged?.();
+
+      if (clearActive) {
+        toast.success(
+          'تمت أرشفة الكورس السابق بنجاح — يمكنك الآن بناء الكورس الجديد'
+        );
+        await loadData();
+      } else {
+        setStartDate(getTodayIsoDate());
+        setDirty(true);
+        toast.success(
+          'تم حفظ نسخة في الأرشيف وتحديث تاريخ البداية لليوم — عدّل الكورس واضغط حفظ'
+        );
+      }
+    } catch (err) {
+      toast.error(err?.message || 'تعذر أرشفة الكورس.');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleDeleteCourseConfirmed = async () => {
+    setDeletingCourse(true);
+    try {
+      const { error: rpcErr } = await supabase.rpc('delete_member_course', {
+        p_member_id: member.id,
+      });
+
+      if (rpcErr) {
+        const isMissing =
+          rpcErr.code === 'PGRST202' ||
+          (rpcErr.message || '').toLowerCase().includes('delete_member_course');
+        if (!isMissing) throw rpcErr;
+
+        const { error: delErr } = await supabase
+          .from('member_courses')
+          .delete()
+          .eq('member_id', member.id);
+        if (delErr) throw delErr;
+      }
+
+      setDeleteCourseDialogOpen(false);
+      toast.success('تم حذف كورس المشترك نهائياً');
+      onArchiveChanged?.();
+      await loadData();
+    } catch (err) {
+      toast.error(err?.message || 'تعذر حذف الكورس.');
+    } finally {
+      setDeletingCourse(false);
     }
   };
 
@@ -535,7 +762,7 @@ export default function CourseBuilder({ member }) {
             />
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {dirty ? (
               <GlassBadge variant="amber">تعديلات غير محفوظة</GlassBadge>
             ) : lastSavedAt || courseId ? (
@@ -544,6 +771,30 @@ export default function CourseBuilder({ member }) {
                 <span>محفوظ</span>
               </GlassBadge>
             ) : null}
+
+            {courseId && (
+              <>
+                <GlassButton
+                  variant="blue"
+                  size="md"
+                  onClick={() => setArchiveModalOpen(true)}
+                  title="أرشفة الكورس الحالي وتجديده"
+                >
+                  <Archive className="w-4 h-4" />
+                  <span>أرشفة وتجديد</span>
+                </GlassButton>
+
+                <GlassButton
+                  variant="danger"
+                  size="md"
+                  onClick={() => setDeleteCourseDialogOpen(true)}
+                  title="حذف الكورس نهائياً بدون أرشفة"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>حذف الكورس</span>
+                </GlassButton>
+              </>
+            )}
 
             <GlassButton
               variant="primary"
@@ -554,6 +805,118 @@ export default function CourseBuilder({ member }) {
               <Save className="w-4 h-4" />
               <span>حفظ التعديلات</span>
             </GlassButton>
+          </div>
+        </div>
+
+        {/* Course Duration & Auto-Calculated Date Range Strip */}
+        <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F4F4F5] ml-1">
+                <Calendar className="w-4 h-4 text-[#DFF77B]" />
+                <span>مدة الكورس:</span>
+              </span>
+
+              {COURSE_DURATION_PRESETS.map((preset) => {
+                const isSelected =
+                  preset.days === null
+                    ? String(durationDays).trim() === ''
+                    : Number(durationDays) === preset.days;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setDurationDays(preset.days === null ? '' : String(preset.days));
+                      if (preset.days !== null && !startDate) {
+                        setStartDate(getTodayIsoDate());
+                      }
+                      setDirty(true);
+                    }}
+                    className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-semibold border transition-all tabular-nums ${
+                      isSelected
+                        ? 'bg-[#DFF77B]/18 border-[#DFF77B]/50 text-[#DFF77B]'
+                        : 'bg-white/[0.04] border-white/10 text-[#A1A1AA] hover:text-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="course_duration_days"
+                  className="text-[11px] text-[#A1A1AA] shrink-0"
+                >
+                  أيام مخصصة:
+                </label>
+                <input
+                  id="course_duration_days"
+                  type="number"
+                  min="1"
+                  max="365"
+                  inputMode="numeric"
+                  dir="ltr"
+                  placeholder="مفتوح"
+                  value={durationDays}
+                  onChange={(e) => {
+                    setDurationDays(e.target.value);
+                    if (e.target.value && !startDate) {
+                      setStartDate(getTodayIsoDate());
+                    }
+                    setDirty(true);
+                  }}
+                  className="glass-input w-20 min-h-[38px] rounded-xl px-2.5 text-xs text-center tabular-nums"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="course_start_date"
+                  className="text-[11px] text-[#A1A1AA] shrink-0"
+                >
+                  تاريخ البدء:
+                </label>
+                <input
+                  id="course_start_date"
+                  type="date"
+                  dir="ltr"
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setDirty(true);
+                  }}
+                  className="glass-input min-h-[38px] rounded-xl px-2.5 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-white/[0.06] text-xs">
+            <span className="text-[#D4D4D8] tabular-nums">
+              {parsedDurationDays && !Number.isNaN(parsedDurationDays) && computedEndDate ? (
+                <>
+                  الفترة المحسوبة تلقائياً:{' '}
+                  <strong className="text-[#F4F4F5]">
+                    {formatIsoDateShort(startDate || getTodayIsoDate())} ←{' '}
+                    {formatIsoDateShort(computedEndDate)}
+                  </strong>{' '}
+                  ({formatDaysArabic(parsedDurationDays)})
+                </>
+              ) : (
+                'الكورس بمدة مفتوحة بدون تاريخ انتهاء محدد'
+              )}
+            </span>
+
+            <GlassBadge
+              variant={liveDurationStatus.badgeVariant}
+              className="tabular-nums text-[11px]"
+            >
+              {liveDurationStatus.label}
+            </GlassBadge>
           </div>
         </div>
 
@@ -974,6 +1337,83 @@ export default function CourseBuilder({ member }) {
         title={`حذف "${dayToDelete?.title}"`}
         description="سيتم إزالة هذا اليوم وجميع تمارينه عند حفظ التعديلات. هل أنت متأكد؟"
         confirmText="نعم، حذف اليوم"
+      />
+
+      {/* Archive & Renew Course Modal */}
+      <GlassModal
+        open={archiveModalOpen}
+        onClose={() => !archiving && setArchiveModalOpen(false)}
+        title="أرشفة الكورس وتجديده"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 space-y-1.5 text-xs text-[#D4D4D8]">
+            <p className="font-bold text-[#F4F4F5]">{courseTitle}</p>
+            <p className="text-[#A1A1AA] tabular-nums">
+              {parsedDurationDays && computedEndDate
+                ? `الفترة: ${formatIsoDateShort(startDate)} ← ${formatIsoDateShort(computedEndDate)} (${formatDaysArabic(parsedDurationDays)})`
+                : `تاريخ البدء: ${formatIsoDateShort(startDate)} • مدة مفتوحة`}
+            </p>
+            <p className="text-[#A1A1AA] leading-relaxed pt-1">
+              سيتم حفظ نسخة كاملة ومجمّدة من هذا الكورس (جميع الأيام والتمارين
+              والتواريخ) داخل تبويب «أرشيف الكورسات» في ملف هذا المشترك للمتابعة
+              المستقبلية.
+            </p>
+          </div>
+
+          {dirty && (
+            <p className="text-xs text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded-xl px-3 py-2">
+              تنبيه: لديك تعديلات غير محفوظة؛ ستُؤرشف النسخة المحفوظة حالياً في
+              قاعدة البيانات. اضغط «حفظ التعديلات» أولاً إذا أردت أرشفة آخر
+              تعديل.
+            </p>
+          )}
+
+          <div className="space-y-2.5">
+            <GlassButton
+              variant="primary"
+              size="lg"
+              loading={archiving}
+              onClick={() => handleArchiveCourse(true)}
+              className="w-full"
+            >
+              <Archive className="w-4 h-4" />
+              <span>أرشفة الكورس وبدء كورس جديد فارغ</span>
+            </GlassButton>
+
+            <GlassButton
+              variant="blue"
+              size="md"
+              loading={archiving}
+              onClick={() => handleArchiveCourse(false)}
+              className="w-full"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>حفظ نسخة في الأرشيف مع إبقاء الكورس للتعديل</span>
+            </GlassButton>
+
+            <GlassButton
+              variant="ghost"
+              size="sm"
+              disabled={archiving}
+              onClick={() => setArchiveModalOpen(false)}
+              className="w-full text-[#A1A1AA]"
+            >
+              إلغاء
+            </GlassButton>
+          </div>
+        </div>
+      </GlassModal>
+
+      {/* Hard Delete Entire Active Course Confirm Dialog */}
+      <ConfirmDialog
+        open={deleteCourseDialogOpen}
+        onClose={() => !deletingCourse && setDeleteCourseDialogOpen(false)}
+        onConfirm={handleDeleteCourseConfirmed}
+        loading={deletingCourse}
+        title="حذف كورس المشترك نهائياً"
+        description="سيتم حذف الكورس التدريبي الحالي بجميع أيامه وتمارينه بدون حفظ نسخة في الأرشيف. إذا أردت الاحتفاظ بسجل تاريخي للمشترك اختر «أرشفة وتجديد» بدلاً من الحذف."
+        confirmText="نعم، حذف الكورس نهائياً"
       />
     </div>
   );

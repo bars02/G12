@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Dumbbell,
@@ -13,6 +13,7 @@ import {
   ShieldOff,
   CheckCircle2,
   FileText,
+  Archive,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -24,6 +25,7 @@ import {
   GlassCard,
 } from '../../components/ui/GlassPrimitives';
 import CourseBuilder from './CourseBuilder';
+import CourseArchivePanel from './CourseArchivePanel';
 import MemberDietEditor from './MemberDietEditor';
 import MemberCustomScheduleEditor from './MemberCustomScheduleEditor';
 
@@ -35,9 +37,27 @@ export default function MemberDetailWorkspace({
   const { profile: currentAdmin } = useAuth();
   const { toast } = useToast();
 
-  const [subTab, setSubTab] = useState('course'); // 'course' | 'nutrition'
+  const [subTab, setSubTab] = useState('course'); // 'course' | 'archives' | 'nutrition'
   const [nutritionView, setNutritionView] = useState('diet'); // 'diet' | 'supplements'
   const [togglingStatus, setTogglingStatus] = useState(false);
+  const [archiveCount, setArchiveCount] = useState(0);
+  const [archiveRefreshKey, setArchiveRefreshKey] = useState(0);
+  const [pendingCloneArchive, setPendingCloneArchive] = useState(null);
+
+  const fetchArchiveCount = useCallback(async () => {
+    const { count, error } = await supabase
+      .from('member_course_archives')
+      .select('id', { count: 'exact', head: true })
+      .eq('member_id', member.id);
+
+    if (!error && typeof count === 'number') {
+      setArchiveCount(count);
+    }
+  }, [member.id]);
+
+  useEffect(() => {
+    fetchArchiveCount();
+  }, [fetchArchiveCount, archiveRefreshKey]);
 
   const isSelf = member.id === currentAdmin?.id || member.role === 'admin';
   const isSuspended = member.status === 'suspended';
@@ -239,7 +259,7 @@ export default function MemberDetailWorkspace({
         )}
       </GlassCard>
 
-      {/* Main Sub-Tabs: Workout Course | Nutrition (Diet <-> Supplements) */}
+      {/* Main Sub-Tabs: Workout Course | Archives | Nutrition (Diet <-> Supplements) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
           <button
@@ -253,6 +273,30 @@ export default function MemberDetailWorkspace({
           >
             <Dumbbell className="w-4 h-4" />
             <span>الكورس التدريبي</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('archives')}
+            className={`min-h-[48px] px-5 py-2.5 rounded-2xl text-sm font-bold border transition-all flex items-center gap-2.5 ${
+              subTab === 'archives'
+                ? 'bg-[#DFF77B] text-[#09090B] border-[#DFF77B] shadow-limeglow'
+                : 'glass-card text-[#A1A1AA] hover:text-[#F4F4F5]'
+            }`}
+          >
+            <Archive className="w-4 h-4" />
+            <span>أرشيف الكورسات</span>
+            {archiveCount > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] tabular-nums font-bold ${
+                  subTab === 'archives'
+                    ? 'bg-[#09090B]/20 text-[#09090B]'
+                    : 'bg-[#3981A8]/25 text-[#9CD4F0]'
+                }`}
+              >
+                {archiveCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -304,7 +348,24 @@ export default function MemberDetailWorkspace({
       {/* Active Sub-Tab Workspace */}
       <div>
         {subTab === 'course' && (
-          <CourseBuilder key={`course-${member.id}`} member={member} />
+          <CourseBuilder
+            key={`course-${member.id}`}
+            member={member}
+            pendingCloneArchive={pendingCloneArchive}
+            onCloneConsumed={() => setPendingCloneArchive(null)}
+            onArchiveChanged={() => setArchiveRefreshKey((k) => k + 1)}
+          />
+        )}
+        {subTab === 'archives' && (
+          <CourseArchivePanel
+            key={`archives-${member.id}-${archiveRefreshKey}`}
+            member={member}
+            onCountChange={setArchiveCount}
+            onCloneToBuilder={(arc) => {
+              setPendingCloneArchive(arc);
+              setSubTab('course');
+            }}
+          />
         )}
         {subTab === 'nutrition' &&
           (nutritionView === 'diet' ? (

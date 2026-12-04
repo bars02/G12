@@ -1,9 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { Clock, RefreshCw, LogOut, Hash, Save, CheckCircle2 } from 'lucide-react';
+import {
+  Clock,
+  RefreshCw,
+  LogOut,
+  Hash,
+  Save,
+  CheckCircle2,
+  Pencil,
+  User,
+  Phone,
+} from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { supabase } from '../../lib/supabase';
+import { normalizeDigits } from '../../lib/whatsapp';
 import { ADMIN_BASE_PATH } from '../../lib/constants';
 import {
   GlassBadge,
@@ -33,6 +44,9 @@ export default function PendingApprovalPage() {
   const [savedOnce, setSavedOnce] = useState(
     Boolean((profile?.full_name || '').trim() && (profile?.phone || '').trim())
   );
+  const [editingInfo, setEditingInfo] = useState(
+    !Boolean((profile?.full_name || '').trim() && (profile?.phone || '').trim())
+  );
 
   useEffect(() => {
     if (!profile) return;
@@ -40,6 +54,7 @@ export default function PendingApprovalPage() {
     setPhone((prev) => prev || profile.phone || '');
     if ((profile.full_name || '').trim() && (profile.phone || '').trim()) {
       setSavedOnce(true);
+      setEditingInfo(false);
     }
   }, [profile]);
 
@@ -66,13 +81,13 @@ export default function PendingApprovalPage() {
   const handleSaveDetails = async (e) => {
     e.preventDefault();
     const cleanName = fullName.trim();
-    const cleanPhone = phone.trim();
+    const cleanPhone = normalizeDigits(phone).trim();
 
-    if (!cleanName) {
+    if (!cleanName || cleanName.length < 3) {
       toast.error('يرجى إدخال اسمك الكامل ليتمكن الكابتن من التعرف عليك.');
       return;
     }
-    if (!cleanPhone || cleanPhone.length < 7) {
+    if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 10) {
       toast.error('يرجى إدخال رقم هاتف صحيح.');
       return;
     }
@@ -96,6 +111,7 @@ export default function PendingApprovalPage() {
 
     updateLocalProfile(data);
     setSavedOnce(true);
+    setEditingInfo(false);
     toast.success('تم حفظ اسمك ورقم هاتفك وإرسالهما للإدارة للموافقة');
   };
 
@@ -148,55 +164,87 @@ export default function PendingApprovalPage() {
             </GlassBadge>
           </div>
 
-          {/* Required Name & Phone Form so Coach immediately identifies the applicant */}
-          <form
-            onSubmit={handleSaveDetails}
-            className="mt-5 rounded-2xl bg-white/[0.03] border border-white/[0.08] p-4 space-y-3 text-right"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-[#F4F4F5]">
-                أكمل اسمك ورقم هاتفك لتسريع الموافقة
-              </p>
-              {savedOnce && (
+          {/* Confirmed Name & Phone Summary (or Fallback Form if missing) */}
+          {savedOnce && !editingInfo ? (
+            <div className="mt-5 rounded-2xl bg-white/[0.03] border border-[#DFF77B]/25 p-4 text-right space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <GlassBadge variant="lime" className="text-[10px]">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span>تم الإرسال</span>
+                  <span>تم إرسال بياناتك للكابتن</span>
                 </GlassBadge>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setEditingInfo(true)}
+                  className="text-xs text-[#7CC4E8] hover:text-[#DFF77B] inline-flex items-center gap-1 transition-colors"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>تعديل</span>
+                </button>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                <p className="text-sm font-bold text-[#F4F4F5] flex items-center gap-2">
+                  <User className="w-4 h-4 text-[#DFF77B] shrink-0" />
+                  <span>{profile?.full_name || fullName}</span>
+                </p>
+                <p className="text-xs text-[#A1A1AA] flex items-center gap-2 tabular-nums">
+                  <Phone className="w-3.5 h-3.5 text-[#7CC4E8] shrink-0" />
+                  <span dir="ltr">{profile?.phone || phone}</span>
+                </p>
+              </div>
             </div>
-
-            <GlassInput
-              id="pending_full_name"
-              label="الاسم الكامل"
-              required
-              placeholder="مثال: علي حسين محمد"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-            />
-
-            <GlassInput
-              id="pending_phone"
-              label="رقم الهاتف"
-              required
-              type="tel"
-              dir="ltr"
-              inputClassName="text-right tabular-nums"
-              placeholder="077XXXXXXXX"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-
-            <GlassButton
-              type="submit"
-              variant="blue"
-              size="md"
-              loading={savingInfo}
-              className="w-full"
+          ) : (
+            <form
+              onSubmit={handleSaveDetails}
+              className="mt-5 rounded-2xl bg-white/[0.03] border border-white/[0.08] p-4 space-y-3 text-right"
             >
-              <Save className="w-4 h-4" />
-              <span>{savedOnce ? 'تحديث البيانات' : 'حفظ وإرسال للإدارة'}</span>
-            </GlassButton>
-          </form>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[#F4F4F5]">
+                  أكمل اسمك ورقم هاتفك لتسريع الموافقة
+                </p>
+                {savedOnce && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingInfo(false)}
+                    className="text-xs text-[#A1A1AA] hover:text-white"
+                  >
+                    إلغاء
+                  </button>
+                )}
+              </div>
+
+              <GlassInput
+                id="pending_full_name"
+                label="الاسم الكامل"
+                required
+                placeholder="مثال: علي حسين محمد"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+
+              <GlassInput
+                id="pending_phone"
+                label="رقم الهاتف"
+                required
+                type="tel"
+                dir="ltr"
+                inputClassName="text-right tabular-nums"
+                placeholder="077XXXXXXXX"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+
+              <GlassButton
+                type="submit"
+                variant="blue"
+                size="md"
+                loading={savingInfo}
+                className="w-full"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savedOnce ? 'حفظ التعديل' : 'حفظ وإرسال للإدارة'}</span>
+              </GlassButton>
+            </form>
+          )}
 
           <div className="mt-5 space-y-2.5">
             <GlassButton

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Users,
   Dumbbell,
@@ -9,9 +9,22 @@ import {
   LogOut,
   PanelRightClose,
   PanelRightOpen,
+  Maximize2,
+  Minimize2,
+  Tablet,
+  Share,
+  PlusSquare,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { GlassBadge, GlassButton, GlassIconPill } from '../ui/GlassPrimitives';
+import { useToast } from '../../contexts/ToastContext';
+import { isAdminDeviceMode, setAdminDeviceMode } from '../../lib/onboarding';
+import {
+  GlassBadge,
+  GlassButton,
+  GlassIconPill,
+  GlassModal,
+} from '../ui/GlassPrimitives';
 
 const NAV_ITEMS = [
   { id: 'members', label: 'المشتركون والطلبات', Icon: Users },
@@ -20,6 +33,23 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'الإعدادات', Icon: Settings },
 ];
 
+function detectIsIosOrIpad() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function detectIsStandalone() {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.navigator.standalone === true
+  );
+}
+
 export default function AdminShell({
   activeModule,
   onSelectModule,
@@ -27,12 +57,73 @@ export default function AdminShell({
   children,
 }) {
   const { signOut } = useAuth();
+  const { toast } = useToast();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [ipadModalOpen, setIpadModalOpen] = useState(false);
+  const [adminDevice, setAdminDevice] = useState(() => isAdminDeviceMode());
+
+  const isIosOrIpad = detectIsIosOrIpad();
+  const isStandalone = detectIsStandalone();
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+    };
+  }, []);
 
   const handleSelect = (id) => {
     onSelectModule(id);
     setMobileDrawerOpen(false);
+  };
+
+  const handleToggleFullscreenOrIpadGuide = async () => {
+    // On iPad/iOS browsers, Fullscreen API is blocked by Apple — open standalone PWA guide!
+    if (isIosOrIpad) {
+      if (isStandalone) {
+        setCollapsed((c) => !c);
+        toast.info(
+          collapsed
+            ? 'تم إظهار القائمة الجانبية'
+            : 'تم تفعيل وضع التركيز بملء الشاشة'
+        );
+      } else {
+        setIpadModalOpen(true);
+      }
+      return;
+    }
+
+    // On Desktop / Android Chrome / Edge: use real Fullscreen API
+    try {
+      if (!document.fullscreenElement) {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+          setCollapsed(true);
+        } else {
+          setIpadModalOpen(true);
+        }
+      } else if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      setIpadModalOpen(true);
+    }
+  };
+
+  const handleToggleAdminDevice = () => {
+    const next = !adminDevice;
+    setAdminDevice(next);
+    setAdminDeviceMode(next);
+    toast.success(
+      next
+        ? 'تم تفعيل «وضع جهاز الإدارة» — سيفتح هذا الآيباد مباشرةً على بوابة الكابتن'
+        : 'تم إيقاف وضع جهاز الإدارة'
+    );
   };
 
   const renderSidebarContent = (isCollapsed = false) => (
@@ -124,8 +215,41 @@ export default function AdminShell({
         })}
       </nav>
 
-      {/* Footer Sign Out Only (No admin email, no member preview link) */}
-      <div className="p-3 border-t border-white/[0.08]">
+      {/* Footer: Fullscreen / iPad Standalone + Sign Out (No admin email, no member preview link) */}
+      <div className="p-3 border-t border-white/[0.08] space-y-1.5">
+        <GlassButton
+          variant="glass"
+          size="md"
+          onClick={handleToggleFullscreenOrIpadGuide}
+          className="w-full text-[#D4D4D8] border-white/10"
+          title={
+            isIosOrIpad
+              ? isStandalone
+                ? 'توسيع مساحة العمل'
+                : 'ملء الشاشة على الآيباد'
+              : isFullscreen
+              ? 'إنهاء ملء الشاشة'
+              : 'وضع ملء الشاشة'
+          }
+        >
+          {isIosOrIpad && !isStandalone ? (
+            <Tablet className="w-4 h-4 text-[#DFF77B] shrink-0" />
+          ) : isFullscreen ? (
+            <Minimize2 className="w-4 h-4 text-[#DFF77B] shrink-0" />
+          ) : (
+            <Maximize2 className="w-4 h-4 text-[#DFF77B] shrink-0" />
+          )}
+          {!isCollapsed && (
+            <span>
+              {isIosOrIpad && !isStandalone
+                ? 'ملء الشاشة (آيباد)'
+                : isFullscreen
+                ? 'إنهاء ملء الشاشة'
+                : 'ملء الشاشة'}
+            </span>
+          )}
+        </GlassButton>
+
         <GlassButton
           variant="ghost"
           size="md"
@@ -172,17 +296,32 @@ export default function AdminShell({
             </div>
           </div>
 
-          {pendingCount > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => handleSelect('members')}
-              className="shrink-0"
+              onClick={handleToggleFullscreenOrIpadGuide}
+              className="w-9 h-9 rounded-xl glass-icon-pill flex items-center justify-center text-[#DFF77B]"
+              aria-label="وضع ملء الشاشة"
             >
-              <GlassBadge variant="lime" className="tabular-nums font-bold">
-                {pendingCount} طلب جديد
-              </GlassBadge>
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
             </button>
-          )}
+
+            {pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSelect('members')}
+                className="shrink-0"
+              >
+                <GlassBadge variant="lime" className="tabular-nums font-bold">
+                  {pendingCount} طلب جديد
+                </GlassBadge>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -202,6 +341,90 @@ export default function AdminShell({
       <main className="flex-1 min-w-0 p-4 md:p-6 lg:p-7 pb-10">
         <div className="max-w-7xl mx-auto">{children}</div>
       </main>
+
+      {/* iPad Fullscreen Standalone PWA Guide Modal */}
+      <GlassModal
+        open={ipadModalOpen}
+        onClose={() => setIpadModalOpen(false)}
+        title="تشغيل لوحة الإدارة بملء الشاشة على الآيباد"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#D4D4D8] leading-relaxed">
+            على نظام <strong className="text-white">iPadOS</strong>، لإخفاء شريط
+            المتصفح العلوي والتبويبات بالكامل وجعل لوحة G12 تعمل كتطبيق آيباد
+            مستقل بملء الشاشة 100%، ثبّتها من متصفح{' '}
+            <strong className="text-[#DFF77B]">Safari</strong> (وليس Chrome):
+          </p>
+
+          <ol className="space-y-2.5 text-xs text-[#E4E4E7]">
+            <li className="flex items-start gap-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3">
+              <span className="w-6 h-6 rounded-lg bg-[#DFF77B]/20 text-[#DFF77B] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                1
+              </span>
+              <span>
+                افتح رابط لوحة الإدارة في متصفح <strong>Safari</strong> على
+                الآيباد وسجّل دخولك كأدمن.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3">
+              <span className="w-6 h-6 rounded-lg bg-[#DFF77B]/20 text-[#DFF77B] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                2
+              </span>
+              <span className="flex items-center gap-1.5 flex-wrap">
+                اضغط زر المشاركة <Share className="w-3.5 h-3.5 text-[#7CC4E8]" />{' '}
+                أعلى شاشة Safari.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5 rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3">
+              <span className="w-6 h-6 rounded-lg bg-[#DFF77B]/20 text-[#DFF77B] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                3
+              </span>
+              <span className="flex items-center gap-1.5 flex-wrap">
+                اختر <strong>إضافة إلى الشاشة الرئيسية</strong>{' '}
+                <PlusSquare className="w-3.5 h-3.5 text-[#DFF77B]" /> ثم افتح
+                الأيقونة من الشاشة الرئيسية — ستعمل بدون أي شريط متصفح!
+              </span>
+            </li>
+          </ol>
+
+          <div className="rounded-2xl bg-[#3981A8]/12 border border-[#3981A8]/30 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#F4F4F5]">
+                وضع جهاز الإدارة (موصى به للآيباد)
+              </p>
+              <p className="text-[11px] text-[#A1A1AA] mt-0.5 leading-snug">
+                يضمن عودة الأيقونة المثبّتة مباشرة إلى دخول الكابتن حتى بعد تسجيل
+                الخروج
+              </p>
+            </div>
+            <GlassButton
+              variant={adminDevice ? 'primary' : 'glass'}
+              size="sm"
+              onClick={handleToggleAdminDevice}
+              className="shrink-0"
+            >
+              {adminDevice ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>مفعّل</span>
+                </>
+              ) : (
+                <span>تفعيل</span>
+              )}
+            </GlassButton>
+          </div>
+
+          <GlassButton
+            variant="primary"
+            size="md"
+            onClick={() => setIpadModalOpen(false)}
+            className="w-full"
+          >
+            فهمت، إغلاق
+          </GlassButton>
+        </div>
+      </GlassModal>
     </div>
   );
 }

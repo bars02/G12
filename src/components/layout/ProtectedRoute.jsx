@@ -8,6 +8,7 @@ import {
   ADMIN_LOGIN_PATH,
   ADMIN_RESET_PATH,
 } from '../../lib/constants';
+import { isAdminDeviceMode } from '../../lib/onboarding';
 import {
   GlassButton,
   GlassCard,
@@ -55,11 +56,18 @@ export function HomeRedirect() {
   }
 
   if (isPasswordRecovery) {
-    return <Navigate to={ADMIN_RESET_PATH} replace />;
+    return (
+      <Navigate to={isAdmin ? ADMIN_RESET_PATH : '/reset-password'} replace />
+    );
   }
 
   if (!session) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate
+        to={isAdminDeviceMode() ? ADMIN_LOGIN_PATH : '/login'}
+        replace
+      />
+    );
   }
 
   if (!profile && profileError) {
@@ -126,13 +134,9 @@ export function ProtectedRoute({
   }
 
   if (requireAdmin && !isAdmin) {
-    if (profile.status === 'approved') {
-      return <Navigate to="/app/workout" replace />;
-    }
-    if (profile.status === 'suspended') {
-      return <Navigate to="/suspended" replace />;
-    }
-    return <Navigate to="/pending" replace />;
+    // Route cleanly to Admin Login so the coach can switch out of a cached member
+    // session without being bounced back to /pending or having to wipe browser history.
+    return <Navigate to={ADMIN_LOGIN_PATH} replace />;
   }
 
   if (requireApproved && !isApproved) {

@@ -13,6 +13,10 @@ import {
   readMemberCache,
   writeMemberCache,
 } from '../lib/memberCache';
+import {
+  clearPendingOnboarding,
+  readPendingOnboarding,
+} from '../lib/onboarding';
 
 const AuthContext = createContext(null);
 
@@ -76,11 +80,53 @@ export function AuthProvider({ children }) {
           continue;
         }
       } else if (data) {
-        setProfile(data);
+        let finalProfile = data;
+
+        // Apply pre-auth user-entered Name & Phone (never Google display name!)
+        // Safely skipped for admins and already-approved members who already have details.
+        const pendingOnboarding = readPendingOnboarding();
+        if (pendingOnboarding) {
+          const isMemberRole = finalProfile.role === 'member';
+          const isPendingOrIncomplete =
+            finalProfile.status === 'pending' ||
+            !(finalProfile.full_name || '').trim() ||
+            !(finalProfile.phone || '').trim();
+
+          if (isMemberRole && isPendingOrIncomplete) {
+            const patch = {};
+            if (pendingOnboarding.full_name) {
+              patch.full_name = pendingOnboarding.full_name;
+            }
+            if (pendingOnboarding.phone) {
+              patch.phone = pendingOnboarding.phone;
+            }
+
+            if (Object.keys(patch).length > 0) {
+              const { data: updatedProf, error: updErr } = await supabase
+                .from('profiles')
+                .update(patch)
+                .eq('id', userId)
+                .select('*')
+                .single();
+
+              if (!updErr && updatedProf) {
+                finalProfile = updatedProf;
+                clearPendingOnboarding();
+              }
+            } else {
+              clearPendingOnboarding();
+            }
+          } else {
+            // Do not overwrite an existing admin or approved member's profile
+            clearPendingOnboarding();
+          }
+        }
+
+        setProfile(finalProfile);
         setProfileError(null);
         setProfileLoading(false);
-        writeMemberCache(userId, { profile: data });
-        return data;
+        writeMemberCache(userId, { profile: finalProfile });
+        return finalProfile;
       } else if (attempt < maxAttempts) {
         // Allow handle_new_user() trigger a moment on first signup
         await sleep(500 * attempt);
@@ -194,10 +240,11 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const signInWithPassword = useCallback(async (email, password) => {
+  const signInWithPassword = useCallback(async (email, password, captchaToken) => {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim().toLowerCase(),
       password,
+      options: captchaToken ? { captchaToken } : undefined,
     });
     if (error) {
       throw error;
@@ -205,6 +252,64 @@ export function AuthProvider({ children }) {
     return data;
   }, []);
 
+  const signUpWithEmail = useCallback(
+    async ({ email, password, fullName, phone, captchaToken }) => {
+      const cleanName = String(fullName || '').trim().slice(0, 120);
+      const cleanPhone = String(phone || '').trim().slice(0, 30);
+
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim().toLowerCase(),
+        password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/?verified=1`,
+          data: {
+            g12_full_name: cleanName,
+            g12_phone: cleanPhone,
+          },
+          ...(captchaToken ? { captchaToken } : {}),
+        },
+      });
+      if (error) {
+        throw error;
+      }
+      return {
+        user: data?.user ?? null,
+        session: data?.session ?? null,
+        needsEmailVerification: !data?.session,
+      };
+    },
+    []
+  );
+
+  const resendSignupVerification = useCallback(async (email, captchaToken) => {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: email.trim().toLowerCase(),
+      options: {
+        emailRedirectTo: `${window.location.origin}/?verified=1`,
+        ...(captchaToken ? { captchaToken } : {}),
+      },
+    });
+    if (error) {
+      throw error;
+    }
+  }, []);
+
+  // Member password reset -> ALWAYS routes to public /reset-password (never leaks secret admin path!)
+  const sendMemberPasswordResetEmail = useCallback(async (email, captchaToken) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      email.trim().toLowerCase(),
+      {
+        redirectTo: `${window.location.origin}/reset-password`,
+        ...(captchaToken ? { captchaToken } : {}),
+      }
+    );
+    if (error) {
+      throw error;
+    }
+  }, []);
+
+  // Admin password reset -> strictly uses ADMIN_RESET_PATH
   const sendPasswordResetEmail = useCallback(async (email) => {
     const { error } = await supabase.auth.resetPasswordForEmail(
       email.trim().toLowerCase(),
@@ -236,6 +341,7 @@ export function AuthProvider({ children }) {
     await supabase.auth.signOut();
     try {
       sessionStorage.clear();
+      clearPendingOnboarding();
       clearAllMemberCaches();
       if (typeof caches !== 'undefined') {
         await caches.delete('g12-member-data-cache');
@@ -270,6 +376,9 @@ export function AuthProvider({ children }) {
       isPasswordRecovery,
       signInWithGoogle,
       signInWithPassword,
+      signUpWithEmail,
+      resendSignupVerification,
+      sendMemberPasswordResetEmail,
       sendPasswordResetEmail,
       updatePassword,
       clearPasswordRecovery,
@@ -288,6 +397,9 @@ export function AuthProvider({ children }) {
       isPasswordRecovery,
       signInWithGoogle,
       signInWithPassword,
+      signUpWithEmail,
+      resendSignupVerification,
+      sendMemberPasswordResetEmail,
       sendPasswordResetEmail,
       updatePassword,
       clearPasswordRecovery,

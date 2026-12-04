@@ -9,10 +9,17 @@ import {
   KeyRound,
   ArrowRight,
   CheckCircle2,
+  AlertTriangle,
+  LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { supabase } from '../../lib/supabase';
+import { clearAllMemberCaches } from '../../lib/memberCache';
+import {
+  clearPendingOnboarding,
+  setAdminDeviceMode,
+} from '../../lib/onboarding';
 import {
   ADMIN_BASE_PATH,
   ALLOWED_ADMIN_EMAILS,
@@ -34,6 +41,7 @@ export default function AdminLoginPage() {
     signInWithPassword,
     sendPasswordResetEmail,
     refreshProfile,
+    signOut,
   } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -74,6 +82,19 @@ export default function AdminLoginPage() {
 
     setSubmitting(true);
     try {
+      // If a member session is currently active in this browser, cleanly clear it first
+      // so the coach never gets stuck in a cached member session.
+      if (session && !isAdmin) {
+        await supabase.auth.signOut();
+      }
+      try {
+        sessionStorage.clear();
+        clearPendingOnboarding();
+        clearAllMemberCaches();
+      } catch {
+        // Ignore storage errors
+      }
+
       const authData = await signInWithPassword(normalizedEmail, password);
       const userId = authData?.user?.id;
 
@@ -103,6 +124,7 @@ export default function AdminLoginPage() {
       }
 
       await refreshProfile();
+      setAdminDeviceMode(true);
       toast.success('أهلاً بك في لوحة تحكم G12');
       navigate(ADMIN_BASE_PATH, { replace: true });
     } catch (err) {
@@ -200,6 +222,30 @@ export default function AdminLoginPage() {
                 'تم إرسال رابط إعادة التعيين بنجاح إلى البريد الإداري'}
             </p>
           </div>
+
+          {session && !isAdmin && (
+            <div className="mb-4 rounded-2xl bg-amber-400/12 border border-amber-400/35 px-4 py-3 text-xs text-amber-200 leading-relaxed space-y-2.5">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <p>
+                  هذا المتصفح مسجّل دخول حالياً بحساب مشترك. أدخل بيانات الإدارة
+                  أدناه وسيتم تبديل الجلسة تلقائياً بدون الحاجة لمسح السجل.
+                </p>
+              </div>
+              <GlassButton
+                variant="glass"
+                size="sm"
+                onClick={async () => {
+                  await signOut();
+                  toast.info('تم تسجيل الخروج من حساب المشترك');
+                }}
+                className="w-full border-amber-400/30 text-amber-100"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>تسجيل خروج من حساب المشترك الآن</span>
+              </GlassButton>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="mb-4 rounded-2xl bg-[#EF4444]/12 border border-[#EF4444]/35 px-4 py-3 text-xs text-[#FCA5A5] leading-relaxed">
