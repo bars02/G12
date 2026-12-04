@@ -21,6 +21,8 @@ import { useToast } from '../../contexts/ToastContext';
 import { normalizeDigits } from '../../lib/whatsapp';
 import {
   clearPendingOnboarding,
+  consumeAuthRedirectNotice,
+  saveGoogleAuthIntent,
   savePendingOnboarding,
 } from '../../lib/onboarding';
 import {
@@ -95,12 +97,26 @@ export default function LoginPage() {
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoNotice, setInfoNotice] = useState('');
   const [unconfirmedEmail, setUnconfirmedEmail] = useState('');
   const [cooldown, setCooldown] = useState(0);
 
   // Optional Cloudflare Turnstile state
   const [captchaToken, setCaptchaToken] = useState('');
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
+
+  // If redirected back after trying Google "لدي حساب بالفعل" with an unregistered account
+  useEffect(() => {
+    const notice = consumeAuthRedirectNotice();
+    if (notice === 'google_not_registered') {
+      setMode('signup');
+      setSignupStep(1);
+      setShowEmailSignupForm(false);
+      setInfoNotice(
+        'هذا الحساب غير مسجّل لدينا بعد — أدخل اسمك الكامل ورقم هاتفك أولاً ثم اضغط «التالي» لإكمال التسجيل كمشترك جديد.'
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (cooldown <= 0) return undefined;
@@ -129,6 +145,7 @@ export default function LoginPage() {
 
   const switchMode = (nextMode) => {
     setErrorMsg('');
+    setInfoNotice('');
     setUnconfirmedEmail('');
     setMode(nextMode);
     if (nextMode === 'signup') {
@@ -160,6 +177,7 @@ export default function LoginPage() {
 
   const handleGoogleAuth = async (isNewSignupFlow) => {
     setErrorMsg('');
+    setInfoNotice('');
     setGoogleSubmitting(true);
     try {
       if (isNewSignupFlow) {
@@ -167,8 +185,10 @@ export default function LoginPage() {
           full_name: fullName.trim(),
           phone: normalizedPhone,
         });
+        saveGoogleAuthIntent('signup');
       } else {
         clearPendingOnboarding();
+        saveGoogleAuthIntent('signin');
       }
       await signInWithGoogle();
     } catch (err) {
@@ -428,6 +448,13 @@ export default function LoginPage() {
               >
                 لدي حساب بالفعل
               </button>
+            </div>
+          )}
+
+          {/* Info Notice (e.g. redirected from Sign-in Google to New Member Signup) */}
+          {infoNotice && (
+            <div className="mb-4 rounded-2xl bg-amber-400/12 border border-amber-400/35 px-4 py-3 text-xs text-amber-200 leading-relaxed">
+              {infoNotice}
             </div>
           )}
 

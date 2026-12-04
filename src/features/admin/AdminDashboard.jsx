@@ -18,26 +18,37 @@ export default function AdminDashboard() {
   const fetchPendingCount = useCallback(async () => {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, email_confirmed')
+      .select('id, full_name, phone, email_confirmed')
       .eq('role', 'member')
       .eq('status', 'pending');
 
     if (!error && Array.isArray(data)) {
       setPendingCount(
-        data.filter((row) => row.email_confirmed !== false).length
+        data.filter(
+          (row) =>
+            row.email_confirmed !== false &&
+            (Boolean((row.full_name || '').trim()) ||
+              Boolean((row.phone || '').trim()))
+        ).length
       );
       return;
     }
 
     // Backwards fallback if V3 SQL hasn't added email_confirmed yet
-    const { count, error: fallbackErr } = await supabase
+    const { data: fallbackRows, error: fallbackErr } = await supabase
       .from('profiles')
-      .select('id', { count: 'exact', head: true })
+      .select('id, full_name, phone')
       .eq('role', 'member')
       .eq('status', 'pending');
 
-    if (!fallbackErr && typeof count === 'number') {
-      setPendingCount(count);
+    if (!fallbackErr && Array.isArray(fallbackRows)) {
+      setPendingCount(
+        fallbackRows.filter(
+          (row) =>
+            Boolean((row.full_name || '').trim()) ||
+            Boolean((row.phone || '').trim())
+        ).length
+      );
     }
   }, []);
 

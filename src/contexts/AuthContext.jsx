@@ -14,8 +14,11 @@ import {
   writeMemberCache,
 } from '../lib/memberCache';
 import {
+  clearGoogleAuthIntent,
   clearPendingOnboarding,
+  readGoogleAuthIntent,
   readPendingOnboarding,
+  setAuthRedirectNotice,
 } from '../lib/onboarding';
 
 const AuthContext = createContext(null);
@@ -82,9 +85,40 @@ export function AuthProvider({ children }) {
       } else if (data) {
         let finalProfile = data;
 
+        const googleIntent = readGoogleAuthIntent();
+        const pendingOnboarding = readPendingOnboarding();
+
+        // Guard: If user clicked Google from "لدي حساب بالفعل" (signin) with an
+        // unregistered Google account (newly auto-created pending profile with no
+        // Name/Phone), reject cleanly and send them back to "مشترك جديد" Step 1.
+        const isIncompletePendingMember =
+          finalProfile.role === 'member' &&
+          finalProfile.status === 'pending' &&
+          (!(finalProfile.full_name || '').trim() ||
+            !(finalProfile.phone || '').trim());
+
+        if (googleIntent === 'signin' && !pendingOnboarding && isIncompletePendingMember) {
+          clearGoogleAuthIntent();
+          setAuthRedirectNotice('google_not_registered');
+          try {
+            await supabase.auth.signOut();
+            clearAllMemberCaches();
+          } catch {
+            // Ignore cleanup errors
+          }
+          setSession(null);
+          setProfile(null);
+          setProfileError(null);
+          setProfileLoading(false);
+          return null;
+        }
+
+        if (googleIntent) {
+          clearGoogleAuthIntent();
+        }
+
         // Apply pre-auth user-entered Name & Phone (never Google display name!)
         // Safely skipped for admins and already-approved members who already have details.
-        const pendingOnboarding = readPendingOnboarding();
         if (pendingOnboarding) {
           const isMemberRole = finalProfile.role === 'member';
           const isPendingOrIncomplete =
@@ -342,6 +376,7 @@ export function AuthProvider({ children }) {
     try {
       sessionStorage.clear();
       clearPendingOnboarding();
+      clearGoogleAuthIntent();
       clearAllMemberCaches();
       if (typeof caches !== 'undefined') {
         await caches.delete('g12-member-data-cache');

@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   FileText,
   Archive,
+  Star,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
@@ -40,6 +41,7 @@ export default function MemberDetailWorkspace({
   const [subTab, setSubTab] = useState('course'); // 'course' | 'archives' | 'nutrition'
   const [nutritionView, setNutritionView] = useState('diet'); // 'diet' | 'supplements'
   const [togglingStatus, setTogglingStatus] = useState(false);
+  const [togglingStar, setTogglingStar] = useState(false);
   const [archiveCount, setArchiveCount] = useState(0);
   const [archiveRefreshKey, setArchiveRefreshKey] = useState(0);
   const [pendingCloneArchive, setPendingCloneArchive] = useState(null);
@@ -61,6 +63,41 @@ export default function MemberDetailWorkspace({
 
   const isSelf = member.id === currentAdmin?.id || member.role === 'admin';
   const isSuspended = member.status === 'suspended';
+  const isStarred = Boolean(member.is_starred);
+
+  const handleToggleStar = async () => {
+    if (isSelf || togglingStar) return;
+    const nextStarred = !isStarred;
+    setTogglingStar(true);
+    const { data, error } = await supabase
+      .from('profiles')
+      .update({ is_starred: nextStarred })
+      .eq('id', member.id)
+      .select('*')
+      .single();
+    setTogglingStar(false);
+
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      if (
+        error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        msg.includes('is_starred')
+      ) {
+        toast.error(
+          'شغّل ملف supabase/upgrade_v4_starred_members.sql في Supabase لتفعيل التمييز بنجمة.'
+        );
+      } else {
+        toast.error(error.message || 'تعذر تحديث النجمة.');
+      }
+      return;
+    }
+
+    onMemberUpdated?.(data);
+    toast.success(
+      nextStarred ? 'تمت إضافة المشترك إلى المميزين ⭐' : 'تمت إزالة النجمة'
+    );
+  };
 
   const handleToggleSuspend = async () => {
     if (isSelf) {
@@ -107,24 +144,47 @@ export default function MemberDetailWorkspace({
         </GlassButton>
 
         {!isSelf && (
-          <GlassButton
-            variant={isSuspended ? 'primary' : 'danger'}
-            size="md"
-            loading={togglingStatus}
-            onClick={handleToggleSuspend}
-          >
-            {isSuspended ? (
-              <>
-                <CheckCircle2 className="w-4 h-4" />
-                <span>إعادة تفعيل الحساب</span>
-              </>
-            ) : (
-              <>
-                <ShieldOff className="w-4 h-4" />
-                <span>إيقاف الحساب</span>
-              </>
+          <div className="flex items-center gap-2 flex-wrap">
+            {member.status === 'approved' && (
+              <GlassButton
+                variant="glass"
+                size="md"
+                loading={togglingStar}
+                onClick={handleToggleStar}
+                className={
+                  isStarred
+                    ? 'border-yellow-400/50 bg-yellow-400/15 text-yellow-200'
+                    : 'border-white/15 text-[#D4D4D8]'
+                }
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    isStarred ? 'fill-yellow-300 text-yellow-300' : ''
+                  }`}
+                />
+                <span>{isStarred ? 'مشترك مميز' : 'تمييز بنجمة'}</span>
+              </GlassButton>
             )}
-          </GlassButton>
+
+            <GlassButton
+              variant={isSuspended ? 'primary' : 'danger'}
+              size="md"
+              loading={togglingStatus}
+              onClick={handleToggleSuspend}
+            >
+              {isSuspended ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>إعادة تفعيل الحساب</span>
+                </>
+              ) : (
+                <>
+                  <ShieldOff className="w-4 h-4" />
+                  <span>إيقاف الحساب</span>
+                </>
+              )}
+            </GlassButton>
+          </div>
         )}
       </div>
 

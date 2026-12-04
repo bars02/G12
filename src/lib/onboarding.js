@@ -1,6 +1,9 @@
 const PENDING_ONBOARDING_KEY = 'g12_pending_onboarding_v1';
 const ADMIN_DEVICE_MODE_KEY = 'g12_admin_device_mode_v1';
+const GOOGLE_AUTH_INTENT_KEY = 'g12_google_auth_intent_v1';
+const AUTH_REDIRECT_NOTICE_KEY = 'g12_auth_redirect_notice_v1';
 const ONBOARDING_TTL_MS = 20 * 60 * 1000; // 20 minutes (survives Google OAuth redirect on iOS Safari)
+const INTENT_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 export function savePendingOnboarding({ full_name, phone }) {
   if (typeof window === 'undefined') return;
@@ -77,5 +80,69 @@ export function setAdminDeviceMode(enabled) {
     }
   } catch {
     // Ignore
+  }
+}
+
+export function saveGoogleAuthIntent(intent) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      GOOGLE_AUTH_INTENT_KEY,
+      JSON.stringify({
+        intent, // 'signin' | 'signup'
+        expiresAt: Date.now() + INTENT_TTL_MS,
+      })
+    );
+  } catch {
+    // Ignore
+  }
+}
+
+export function readGoogleAuthIntent() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(GOOGLE_AUTH_INTENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || (parsed.expiresAt && Date.now() > Number(parsed.expiresAt))) {
+      clearGoogleAuthIntent();
+      return null;
+    }
+    return parsed.intent || null;
+  } catch {
+    clearGoogleAuthIntent();
+    return null;
+  }
+}
+
+export function clearGoogleAuthIntent() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(GOOGLE_AUTH_INTENT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function setAuthRedirectNotice(code) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(AUTH_REDIRECT_NOTICE_KEY, String(code || ''));
+  } catch {
+    // Ignore
+  }
+}
+
+export function consumeAuthRedirectNotice() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = localStorage.getItem(AUTH_REDIRECT_NOTICE_KEY);
+    if (val) {
+      localStorage.removeItem(AUTH_REDIRECT_NOTICE_KEY);
+      return val;
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
